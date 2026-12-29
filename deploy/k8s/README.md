@@ -22,7 +22,16 @@ The web UI has no host port: Tailscale serve on the node sends requests to the `
 The Secret `weknora-env` is made by hand in the namespace. Its keys:
 
 `DB_USER`, `DB_PASSWORD`, `REDIS_PASSWORD`, `HADONG_OCR_TOKEN`, `HADONG_OCR_BASE_URL`,
-`LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `SSRF_WHITELIST_EXTRA`
+`LANGFUSE_HOST`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `SSRF_WHITELIST_EXTRA`,
+`SYSTEM_AES_KEY`
+
+`SYSTEM_AES_KEY` encrypts the API keys that are stored in the database:
+
+- It has exactly 32 characters. The init container `check-key` stops the pod otherwise.
+- It is made once and kept in the vault.
+- Never remove or replace it while values in the database are encrypted. The app cannot read them
+  without it, and a model that is then saved loses its stored key.
+- To go back, decrypt the values first, and revert the pull request that added the key after that.
 
 ## Deploy
 
@@ -48,7 +57,8 @@ A rollback does not undo a database migration.
 
 `postgres-backup` writes `weknora-<date>-<time>.dump` (`pg_dump`, custom format) to the claim
 `weknora-backups` and keeps the newest 7. A dump holds only the database, not the uploaded files
-of `data-files`. It holds API keys in plain text.
+of `data-files`. A dump made after the stored keys were encrypted holds the model and API keys
+encrypted and needs `SYSTEM_AES_KEY`; an older dump holds them in plain text.
 
 To restore, use a server that runs the ParadeDB image of `postgres.yaml` (the dump needs its
 extensions) and does not have the database `WeKnora`. Copy the dump into the container of that
