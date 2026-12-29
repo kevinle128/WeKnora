@@ -1,0 +1,145 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: data-files
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 10Gi
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: app
+  labels:
+    app: app
+spec:
+  replicas: 1
+  # Two pods cannot hold the same host port.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: app
+  template:
+    metadata:
+      labels:
+        app: app
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: app
+          image: ghcr.io/kevinle128/weknora-app
+          # No runAsUser: the image entrypoint starts as root and changes to appuser.
+          ports:
+            - name: http
+              containerPort: 8080
+              hostPort: 8180
+          env:
+            - { name: GIN_MODE, value: release }
+            - { name: LOG_LEVEL, value: debug }
+            - { name: LLM_DEBUG_LOG, value: "false" }
+            - { name: TZ, value: Asia/Ho_Chi_Minh }
+            - { name: WEKNORA_LANGUAGE, value: vi-VN }
+            - { name: AUTO_MIGRATE, value: "true" }
+            - { name: AUTO_RECOVER_DIRTY, value: "true" }
+            - { name: CONCURRENCY_POOL_SIZE, value: "5" }
+            - { name: DB_DRIVER, value: postgres }
+            - { name: DB_HOST, value: postgres }
+            - { name: DB_PORT, value: "5432" }
+            - { name: DB_NAME, value: WeKnora }
+            - { name: RETRIEVE_DRIVER, value: postgres }
+            - { name: REDIS_ADDR, value: "redis:6379" }
+            - { name: DOCREADER_ADDR, value: "docreader:50051" }
+            - { name: DOCREADER_TRANSPORT, value: grpc }
+            - { name: GRPC_TLS_ENABLED, value: "false" }
+            - { name: STORAGE_TYPE, value: local }
+            - { name: LOCAL_STORAGE_BASE_DIR, value: /data/files }
+            - { name: MAX_FILE_SIZE_MB, value: "50" }
+            - { name: MAX_SKILL_BUNDLE_SIZE_MB, value: "256" }
+            - { name: DISABLE_REGISTRATION, value: "true" }
+            - { name: LANGFUSE_ENABLED, value: "true" }
+            - { name: OIDC_AUTH_ENABLE, value: "false" }
+            - { name: FEISHU_DOCX_PARSE_MODE, value: export }
+            - { name: OLLAMA_OPTIONAL, value: "true" }
+            - { name: WEKNORA_ASYNQ_CORE_CONCURRENCY, value: "8" }
+            - { name: WEKNORA_ASYNQ_ENRICHMENT_CONCURRENCY, value: "12" }
+            - { name: WEKNORA_ASYNQ_MAINTENANCE_CONCURRENCY, value: "4" }
+            - { name: WEKNORA_ASYNQ_POSTPROCESS_CONCURRENCY, value: "2" }
+            - { name: WEKNORA_ASYNQ_SHARED_CONCURRENCY, value: "6" }
+            - { name: WEKNORA_WIKI_ASYNQ_CONCURRENCY, value: "8" }
+            - { name: WEKNORA_MODEL_MAX_CONCURRENCY, value: "32" }
+            - { name: WEKNORA_AUDIT_RETENTION_DAYS, value: "90" }
+            - { name: WEKNORA_INVITATION_TTL, value: 168h }
+            - { name: WEKNORA_SANDBOX_DOCKER_ENABLED, value: "false" }
+            - { name: WEKNORA_AUTH_COMPLEX_PASSWORD_ENABLED, value: "false" }
+            - { name: WEKNORA_AUTH_DEFAULT_TENANT_MODE, value: create_personal }
+            - { name: WEKNORA_TENANT_DEFAULT_STORAGE_QUOTA_GB, value: "10" }
+            - { name: WEKNORA_TENANT_ENABLE_CROSS_TENANT_ACCESS, value: "false" }
+            - { name: WEKNORA_TENANT_SELF_SERVICE_CREATION_ENABLED, value: "true" }
+            - { name: WEKNORA_CHAT_ATTACHMENT_OCR_CONCURRENCY, value: "8" }
+            - { name: WEKNORA_CHAT_ATTACHMENT_OCR_MAX_PAGES, value: "8" }
+            - { name: WEKNORA_CHAT_ATTACHMENT_TTL_HOURS, value: "24" }
+            - { name: WEKNORA_CHAT_ATTACHMENT_WAIT_TIMEOUT_SEC, value: "60" }
+            - name: DB_USER
+              valueFrom: { secretKeyRef: { name: weknora-env, key: DB_USER } }
+            - name: DB_PASSWORD
+              valueFrom: { secretKeyRef: { name: weknora-env, key: DB_PASSWORD } }
+            - name: REDIS_PASSWORD
+              valueFrom: { secretKeyRef: { name: weknora-env, key: REDIS_PASSWORD } }
+            - name: HADONG_OCR_TOKEN
+              valueFrom: { secretKeyRef: { name: weknora-env, key: HADONG_OCR_TOKEN } }
+            - name: HADONG_OCR_BASE_URL
+              valueFrom: { secretKeyRef: { name: weknora-env, key: HADONG_OCR_BASE_URL } }
+            - name: LANGFUSE_HOST
+              valueFrom: { secretKeyRef: { name: weknora-env, key: LANGFUSE_HOST } }
+            - name: LANGFUSE_PUBLIC_KEY
+              valueFrom: { secretKeyRef: { name: weknora-env, key: LANGFUSE_PUBLIC_KEY } }
+            - name: LANGFUSE_SECRET_KEY
+              valueFrom: { secretKeyRef: { name: weknora-env, key: LANGFUSE_SECRET_KEY } }
+            - name: SSRF_WHITELIST_EXTRA
+              valueFrom: { secretKeyRef: { name: weknora-env, key: SSRF_WHITELIST_EXTRA } }
+          # Migrations run before the server listens, so the startup probe allows 3 minutes.
+          startupProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            httpGet: { path: /health, port: http }
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: data-files
+              mountPath: /data/files
+      volumes:
+        - name: data-files
+          persistentVolumeClaim:
+            claimName: data-files
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: app
+spec:
+  selector:
+    app: app
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http

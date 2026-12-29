@@ -1,0 +1,176 @@
+name: Build and deploy to K8s
+
+# Each push to main builds the images whose sources changed (see
+# .github/scripts/changed-services.sh) and pushes them to GHCR with the short commit as tag.
+# The deploy job then commits that tag, for the built services only, to
+# deploy/k8s/kustomization.yaml on main; Argo CD syncs the K3s cluster from that file. A
+# service that did not change keeps its tag, so its pod is not restarted. The commit carries
+# [skip ci], so it does not start another run. A pull request builds the same images and does
+# not push them.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      deploy:
+        description: Commit the new image tag to the manifests after the build
+        type: boolean
+        default: true
+      all:
+        description: Build and deploy all three services, not only the changed ones
+        type: boolean
+        default: false
+
+# Deploys run one at a time and are never cancelled. A new push to a pull request cancels the
+# older build of that pull request only.
+concurrency:
+  group: ${{ github.event_name == 'pull_request' && format('build-pr-{0}', github.event.pull_request.number) || 'deploy-main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Find changed services
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.detect.outputs.matrix }}
+      services: ${{ steps.detect.outputs.services }}
+      any: ${{ steps.detect.outputs.any }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          FORCE_ALL: ${{ inputs.all || 'false' }}
+        run: |
+          set -euo pipefail
+          matrix="$(OUTPUT=matrix .github/scripts/changed-services.sh "${GITHUB_SHA}")"
+          services="$(jq -c '[.include[].service]' <<<"${matrix}")"
+          {
+            echo "matrix=${matrix}"
+            echo "services=${services}"
+            echo "any=$(jq 'length > 0' <<<"${services}")"
+          } >> "$GITHUB_OUTPUT"
+          echo "Services to build: ${services}"
+
+  # Two jobs with the same steps, because permissions cannot depend on the event: only this one
+  # can write packages.
+  build:
+    name: Build ${{ matrix.service }}
+    needs: changes
+    if: needs.changes.outputs.any == 'true' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      revision: ${{ steps.rev.outputs.revision }}
+    strategy: &build-strategy
+      fail-fast: true
+      matrix: ${{ fromJSON(needs.changes.outputs.matrix) }}
+    steps: &build-steps
+      - name: Free disk space
+        if: matrix.service == 'docreader'
+        uses: jlumbroso/free-disk-space@ceedf095f4ec1a097402bc6bd80831f2e1a6fde6 # v2.0.0
+        with:
+          tool-cache: false
+          android: true
+          dotnet: true
+          haskell: true
+          large-packages: true
+          docker-images: true
+          swap-storage: true
+
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+
+      - id: rev
+        run: echo "revision=${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare version info
+        id: version
+        run: |
+          eval "$(./scripts/get_version.sh env)"
+          {
+            echo "version=$VERSION"
+            echo "commit_id=$COMMIT_ID"
+            echo "build_time=$BUILD_TIME"
+            echo "go_version=$GO_VERSION"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name != 'pull_request'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          platforms: linux/amd64
+          push: ${{ github.event_name != 'pull_request' }}
+          tags: ghcr.io/${{ github.repository_owner }}/weknora-${{ matrix.service }}:${{ steps.rev.outputs.revision }}
+          # A Dockerfile ignores the arguments that it does not declare.
+          build-args: |
+            VERSION_ARG=${{ steps.version.outputs.version }}
+            COMMIT_ID_ARG=${{ steps.version.outputs.commit_id }}
+            BUILD_TIME_ARG=${{ steps.version.outputs.build_time }}
+            GO_VERSION_ARG=${{ steps.version.outputs.go_version }}
+            VITE_FRONTEND_COMMIT=${{ steps.version.outputs.commit_id }}
+          labels: |
+            org.opencontainers.image.revision=${{ steps.rev.outputs.revision }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  build-pr:
+    name: Build ${{ matrix.service }} (no push)
+    needs: changes
+    if: needs.changes.outputs.any == 'true' && github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    strategy: *build-strategy
+    steps: *build-steps
+
+  deploy:
+    name: Commit image tag
+    needs: [changes, build]
+    if: needs.changes.outputs.any == 'true' && (github.event_name == 'push' || inputs.deploy)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      REVISION: ${{ needs.build.outputs.revision }}
+      SERVICES: ${{ needs.changes.outputs.services }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+      - name: Set the image tag in the manifests
+        run: |
+          set -euo pipefail
+          # Each image entry is a "name:" line followed by its "newTag:" line.
+          for svc in $(jq -r '.[]' <<<"${SERVICES}"); do
+            sed -i -E "/name: .*weknora-${svc}\$/{n;s/^( *newTag: ).*/\1\"${REVISION}\"/}" deploy/k8s/kustomization.yaml
+            grep -A1 "weknora-${svc}\$" deploy/k8s/kustomization.yaml | grep -q "newTag: \"${REVISION}\""
+          done
+          if git diff --quiet; then
+            echo "tag ${REVISION} is already in the manifests"
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -am "chore(deploy): set image tag to ${REVISION} [skip ci]"
+          for _ in 1 2 3; do
+            git push origin HEAD:main && exit 0
+            git pull --rebase origin main
+          done
+          echo "could not push the tag commit" >&2
+          exit 1
