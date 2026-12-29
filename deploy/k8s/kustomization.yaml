@@ -8,6 +8,7 @@ resources:
   - docreader.yaml
   - app.yaml
   - frontend.yaml
+  - backup.yaml
 
 # CI rewrites the newTag line of each image that it built (the short commit of the build). Keep
 # each value quoted: an unquoted all-digit sha would be read as a number.
