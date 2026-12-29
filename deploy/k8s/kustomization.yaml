@@ -18,4 +18,4 @@ images:
   - name: ghcr.io/kevinle128/weknora-docreader
     newTag: "b6cb610"
   - name: ghcr.io/kevinle128/weknora-ui
-    newTag: "b6cb610"
+    newTag: "e8d2828"
