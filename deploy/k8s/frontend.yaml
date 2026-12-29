@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: frontend
+  labels:
+    app: frontend
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: frontend
+  template:
+    metadata:
+      labels:
+        app: frontend
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: frontend
+          image: ghcr.io/kevinle128/weknora-ui
+          ports:
+            - name: http
+              containerPort: 80
+          env:
+            - { name: APP_HOST, value: app }
+            - { name: APP_PORT, value: "8080" }
+            - { name: APP_SCHEME, value: http }
+            - { name: MAX_FILE_SIZE_MB, value: "50" }
+            - { name: MAX_SKILL_BUNDLE_SIZE_MB, value: "256" }
+          resources:
+            requests:
+              cpu: 50m
+              memory: 32Mi
+            limits:
+              memory: 256Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend
+spec:
+  # Fixed, so the proxy on the node can point at it without a server address in this repository.
+  clusterIP: 10.43.0.141
+  selector:
+    app: frontend
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

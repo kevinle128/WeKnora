@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: docreader
+  labels:
+    app: docreader
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: docreader
+  template:
+    metadata:
+      labels:
+        app: docreader
+    spec:
+      enableServiceLinks: false
+      containers:
+        - name: docreader
+          image: ghcr.io/kevinle128/weknora-docreader
+          ports:
+            - name: grpc
+              containerPort: 50051
+          env:
+            - { name: TZ, value: Asia/Ho_Chi_Minh }
+            - { name: MAX_FILE_SIZE_MB, value: "50" }
+            - { name: DOCREADER_IMAGE_OUTPUT_DIR, value: /tmp/docreader }
+            # docker-compose.yml sets this value; the default in docreader/config.py differs.
+            - { name: DOCREADER_ODL_HYBRID_URL, value: "http://odl-hybrid:5002" }
+            - name: SSRF_WHITELIST_EXTRA
+              valueFrom: { secretKeyRef: { name: weknora-env, key: SSRF_WHITELIST_EXTRA } }
+          startupProbe:
+            exec:
+              command: [grpc_health_probe, "-addr=localhost:50051"]
+            periodSeconds: 5
+            timeoutSeconds: 10
+            failureThreshold: 36
+          readinessProbe:
+            exec:
+              command: [grpc_health_probe, "-addr=localhost:50051"]
+            periodSeconds: 10
+            timeoutSeconds: 10
+          livenessProbe:
+            exec:
+              command: [grpc_health_probe, "-addr=localhost:50051"]
+            periodSeconds: 30
+            timeoutSeconds: 10
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              memory: 2Gi
+          volumeMounts:
+            - name: images
+              mountPath: /tmp/docreader
+      volumes:
+        - name: images
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: docreader
+spec:
+  selector:
+    app: docreader
+  ports:
+    - name: grpc
+      port: 50051
+      targetPort: grpc
