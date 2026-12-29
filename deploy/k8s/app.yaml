@@ -31,6 +31,18 @@ spec:
         app: app
     spec:
       enableServiceLinks: false
+      initContainers:
+        # The app starts with a key of another length and only writes a warning
+        # (internal/runtime/startup.go), so this check stops the pod before it.
+        - name: check-key
+          image: ghcr.io/kevinle128/weknora-app
+          command:
+            - /bin/sh
+            - -c
+            - '[ "${#SYSTEM_AES_KEY}" -eq 32 ] || { echo "SYSTEM_AES_KEY must have exactly 32 characters" >&2; exit 1; }'
+          env:
+            - name: SYSTEM_AES_KEY
+              valueFrom: { secretKeyRef: { name: weknora-env, key: SYSTEM_AES_KEY } }
       containers:
         - name: app
           image: ghcr.io/kevinle128/weknora-app
@@ -103,6 +115,10 @@ spec:
               valueFrom: { secretKeyRef: { name: weknora-env, key: LANGFUSE_SECRET_KEY } }
             - name: SSRF_WHITELIST_EXTRA
               valueFrom: { secretKeyRef: { name: weknora-env, key: SSRF_WHITELIST_EXTRA } }
+            # Never remove this entry while values in the database are encrypted: a model that is
+            # then saved loses its stored key (internal/types/model.go, Scan and Value).
+            - name: SYSTEM_AES_KEY
+              valueFrom: { secretKeyRef: { name: weknora-env, key: SYSTEM_AES_KEY } }
           # Migrations run before the server listens, so the startup probe allows 3 minutes.
           startupProbe:
             httpGet: { path: /health, port: http }
