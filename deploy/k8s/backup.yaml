@@ -1,0 +1,83 @@
+# Daily pg_dump in custom format to the PVC weknora-backups; the newest 7 dumps stay.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: weknora-backups
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false
+    # A local-path claim stays Pending until a pod uses it, so it must not block wave 0.
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: postgres-backup
+  annotations:
+    argocd.argoproj.io/sync-wave: "3"
+spec:
+  schedule: "0 3 * * *"
+  timeZone: Asia/Ho_Chi_Minh
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 3600
+      template:
+        spec:
+          enableServiceLinks: false
+          restartPolicy: Never
+          containers:
+            - name: backup
+              # The image of postgres.yaml: pg_dump must not be older than the server.
+              image: paradedb/paradedb:v0.25.11-pg17@sha256:78d65750f0f88a56548526201bcab9910f83b90fe929cdbf979890f3f80b0f95
+              env:
+                - name: PGHOST
+                  value: postgres
+                - name: PGDATABASE
+                  value: WeKnora
+                - name: PGUSER
+                  valueFrom: { secretKeyRef: { name: weknora-env, key: DB_USER } }
+                - name: PGPASSWORD
+                  valueFrom: { secretKeyRef: { name: weknora-env, key: DB_PASSWORD } }
+              command:
+                - sh
+                - -c
+                - |
+                  # A dump holds API keys in plain text: only the owner may read it.
+                  umask 077
+                  set -eu
+                  # Scheduled and manual Jobs hold this lock from cleanup through rotation, so
+                  # a Job waits (up to activeDeadlineSeconds) while another one still writes.
+                  # The kernel drops the lock when the holder dies, so any partial seen under
+                  # the lock belongs to a dead run and is safe to delete.
+                  exec 9>/backups/.lock
+                  flock 9
+                  # Drop partial dumps left by failed runs, and this run's partial on failure.
+                  find /backups -maxdepth 1 -name '*.partial' -exec rm -f {} +
+                  file="/backups/weknora-$(date +%Y%m%d-%H%M%S).dump"
+                  trap 'rm -f "$file.partial"' EXIT
+                  pg_dump -Fc -f "$file.partial"
+                  mv "$file.partial" "$file"
+                  ls -1t /backups/weknora-*.dump | tail -n +8 | xargs -r rm -f
+                  ls -l /backups
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  memory: 512Mi
+              volumeMounts:
+                - name: backups
+                  mountPath: /backups
+          volumes:
+            - name: backups
+              persistentVolumeClaim:
+                claimName: weknora-backups

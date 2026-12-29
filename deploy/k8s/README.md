@@ -11,6 +11,7 @@ Kustomize base for the namespace `weknora`. Argo CD deploys it from `main`, path
 | `frontend` Deployment | `ghcr.io/kevinle128/weknora-ui` | `frontend:80`, fixed `clusterIP` `10.43.0.141` | none |
 | `postgres` StatefulSet | `paradedb/paradedb`, pinned by digest | `postgres:5432` | `data` 10 Gi |
 | `redis` Deployment, `Recreate`, AOF on | `redis:7.0-alpine`, pinned by digest | `redis:6379` | `redis-data` 1 Gi at `/data` |
+| `postgres-backup` CronJob, daily at 03:00 (Asia/Ho_Chi_Minh) | the image of `postgres` | none | `weknora-backups` 5 Gi at `/backups` |
 
 Every workload has one replica. A deploy of `app` stops the API until the new pod is ready.
 The web UI has no host port: Tailscale serve on the node sends requests to the `clusterIP` of
@@ -42,6 +43,25 @@ applies the old tags. The source on `main` is still the newer one, so the next p
 deploys it again: revert or fix the source change before that push.
 
 A rollback does not undo a database migration.
+
+## Backup and restore
+
+`postgres-backup` writes `weknora-<date>-<time>.dump` (`pg_dump`, custom format) to the claim
+`weknora-backups` and keeps the newest 7. A dump holds only the database, not the uploaded files
+of `data-files`. It holds API keys in plain text.
+
+To restore, use a server that runs the ParadeDB image of `postgres.yaml` (the dump needs its
+extensions) and does not have the database `WeKnora`. Copy the dump into the container of that
+server and open a shell there, where `POSTGRES_USER` is the superuser. Put the real file name in
+the first command, then run both:
+
+```sh
+pg_restore -U "$POSTGRES_USER" --create -d postgres < weknora-YYYYMMDD-HHMMSS.dump
+psql -U "$POSTGRES_USER" -d postgres -c 'ALTER DATABASE "WeKnora" SET search_path TO public, paradedb;'
+```
+
+The second command sets the `search_path` of the old database again, because the PostGIS
+extensions change it.
 
 ## Not in Git
 
