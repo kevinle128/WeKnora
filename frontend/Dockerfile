@@ -2,6 +2,9 @@
 # Mirrors scripts/build_frontend_dist.sh:
 #   npm ci + VITE_IS_DOCKER=true + VITE_FRONTEND_COMMIT
 #
+# The K3s deployment builds this image with .github/workflows/deploy-k8s.yml; a
+# change of this file builds the ui image again.
+#
 # Dist is architecture-independent. The builder uses $BUILDPLATFORM so
 # multi-arch CI (linux/amd64,linux/arm64) compiles Vite once on the runner
 # instead of qemu-emulating Node, and both runtime images share the same dist.
