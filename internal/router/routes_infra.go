@@ -11,13 +11,18 @@ import (
 // Models are tenant-wide infrastructure (LLM credentials, embeddings,
 // rerankers); Viewer+ for reads, Admin+ for any mutation. Credential
 // subresource writes are also Admin+ since secrets are tenant-scoped.
+//
+// A scoped API key needs manage_models. The model list is the one exception:
+// the chat capability also opens it, because a chat client sends a model ID
+// with a question. The response DTO hides connection details from a scoped key
+// without manage_tenant_settings.
 func RegisterModelRoutes(
 	r *gin.RouterGroup,
 	handler *handler.ModelHandler,
 	credHandler *handler.ModelCredentialsHandler,
 	g *rbacGuards,
 ) {
-	// 模型路由组。空间级基础设施：仅完全访问（Owner）API key 可访问。
+	// 模型路由组。空间级基础设施：除模型列表外，仅 manage_models 或完全访问（Owner）API key 可访问。
 	models := g.apiKeyGroup(r.Group("/models"), apiKeyManageModels(apiKeyFullAccess()))
 	{
 		// 获取模型厂商列表 — Viewer+
@@ -28,7 +33,7 @@ func RegisterModelRoutes(
 		// 创建模型 — Admin+
 		models.POST("", g.Admin(), handler.CreateModel)
 		// 获取模型列表 — Viewer+
-		models.GET("", g.Viewer(), handler.ListModels)
+		models.With(apiKeyChat(models.policy)).GET("", g.Viewer(), handler.ListModels)
 		// 调试已保存模型会发起真实上游调用并产生费用 — Admin+
 		models.POST("/:id/debug", g.Admin(), handler.DebugModel)
 		// 复制模型配置（含已存凭证）— Admin+

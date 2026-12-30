@@ -6,7 +6,7 @@
 
 ## 模型（/api/v1/models）
 
-API key：`manage_models` 或 full-access。
+API key：`manage_models` 或 full-access。例外：`GET /api/v1/models`（模型列表）也对 `chat` 能力开放，该接口以外的模型路由不对其开放。
 
 ### GET /api/v1/models/providers
 

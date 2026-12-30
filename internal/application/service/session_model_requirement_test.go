@@ -116,6 +116,35 @@ func TestResolveChatModelIDRejectsNonChatSummaryModelOverride(t *testing.T) {
 	assert.Equal(t, "agent-chat", modelID)
 }
 
+// A client may hold the ID of a model that an administrator has since removed.
+func TestResolveChatModelIDIgnoresUnknownSummaryModelOverride(t *testing.T) {
+	svc := &sessionService{
+		modelService: &stubModelService{
+			modelsByID: map[string]*types.Model{
+				"agent-chat": {
+					ID:   "agent-chat",
+					Type: types.ModelTypeKnowledgeQA,
+				},
+			},
+		},
+	}
+	req := &types.QARequest{
+		Session: &types.Session{},
+		CustomAgent: &types.CustomAgent{
+			ID: "agent-1",
+			Config: types.CustomAgentConfig{
+				ModelID: "agent-chat",
+			},
+		},
+		SummaryModelID: "removed-model",
+	}
+
+	modelID, err := svc.resolveChatModelID(context.Background(), req, nil, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, "agent-chat", modelID)
+}
+
 func TestResolveChatModelIDUsesValidSummaryModelOverride(t *testing.T) {
 	svc := &sessionService{
 		modelService: &stubModelService{
