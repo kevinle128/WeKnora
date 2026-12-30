@@ -14,7 +14,7 @@ resources:
 # each value quoted: an unquoted all-digit sha would be read as a number.
 images:
   - name: ghcr.io/kevinle128/weknora-app
-    newTag: "b6cb610"
+    newTag: "25adfc4"
   - name: ghcr.io/kevinle128/weknora-docreader
     newTag: "b6cb610"
   - name: ghcr.io/kevinle128/weknora-ui
